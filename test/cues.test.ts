@@ -79,3 +79,12 @@ test("長い文節を割るときも単語の途中は避ける", () => {
   const lines = buildCues(words("第3回プロセカアルティメット採用楽曲ですね"), { ...opt, maxChars: 15 }).map((c) => c.text);
   expect(lines).toEqual(["第3回プロセカアルティメット", "採用楽曲ですね"]);
 });
+
+test("単語列から抜けた文字は、後ろの単語にくっつける", () => {
+  const words = [
+    { text: "ット", start: 1, end: 1.2 },
+    { text: "用", start: 2.2, end: 2.4 },
+    { text: "です", start: 2.4, end: 2.6 },
+  ];
+  expect(toTokens("ット、採用です。", words, 0, 3).map((t) => t.text)).toEqual(["ット、", "採用", "です。"]);
+});

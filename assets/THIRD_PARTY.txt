@@ -1,0 +1,19 @@
+pr-scribe に同梱しているソフトウェア
+====================================
+
+FFmpeg 8.1 (GPL v3)
+  lib/ffmpeg.exe。pr-scribe からは別のプログラムとして呼び出しています。
+  バイナリの配布元: https://github.com/GyanD/codexffmpeg/releases/tag/8.1
+  ソースコード:     https://github.com/FFmpeg/FFmpeg/tree/n8.1
+  含まれるライブラリの一覧は ffmpeg/README.txt にあります。
+
+transcribe.cpp / ggml (MIT)     https://github.com/handy-computer/transcribe.cpp
+Koffi (MIT)                     https://github.com/Koromix/koffi
+webview / webview-bun (MIT)     https://github.com/tr1ckydev/webview-bun
+BudouX (Apache-2.0)             https://github.com/google/budoux
+fast-xml-parser (MIT)           https://github.com/NaturalIntelligence/fast-xml-parser
+Bun (MIT ほか)                  https://bun.com/docs/project/license
+Microsoft Visual C++ ランタイム https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+
+音声認識モデルは同梱せず、アプリの中でダウンロードします。
+Cohere Transcribe 2.0 (Apache-2.0)  https://huggingface.co/CohereLabs/cohere-transcribe-2.0

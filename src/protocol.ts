@@ -34,12 +34,35 @@ export interface ProjectView {
   sequences: SequenceView[];
 }
 
+export type ModelId = "Q8_0" | "Q5_K_M" | "Q4_K_M";
+export type Device = "auto" | "cpu";
+
+export interface ModelView {
+  id: ModelId;
+  label: string;
+  size: number;
+  /** ダウンロード済みのバイト数 */
+  done: number;
+  state: "none" | "paused" | "downloading" | "verifying" | "ready";
+  error: string | null;
+}
+
+export interface ModelsView {
+  models: ModelView[];
+  /** メモリに読み込まれているモデル */
+  loaded: { model: ModelId; device: string } | null;
+}
+
+export type ModelAction = { action: "unload" | "folder" } | { action: "download" | "cancel" | "delete"; id: ModelId };
+
 export interface TranscribeRequest {
   project: string;
   sequence: string;
   clips: string[];
   language: string;
   style: "verbatim" | "clean";
+  model: ModelId;
+  device: Device;
 }
 
 export type TranscribeEvent =

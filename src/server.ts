@@ -1,12 +1,14 @@
-import { basename, dirname, resolve } from "node:path";
-import { homedir } from "node:os";
-import { type Chunk, RATE, cleanCache, mixSegments, saveWav, splitChunks, toPeaks, wavPath } from "./audio";
+import { mkdir } from "node:fs/promises";
+import { basename, resolve } from "node:path";
+import { type Chunk, RATE, prepareCache, mixSegments, saveWav, splitChunks, toPeaks, wavPath } from "./audio";
 import { toTokens } from "./cues";
-import { openDialog, saveDialog } from "./dialog";
-import { ensureModel, recognize, stopWorker } from "./engine";
+import { isBusy, loadedModel, recognize, stopEngine } from "./engine";
+import { MODEL_DIR, cancel, download, ensureModel, isModelId, listModels, remove } from "./models";
+import { FFMPEG, LIB_DIR, self } from "./paths";
 import { type Clip, type Project, expandClip, parseProject } from "./prproj";
-import type { ClipView, ProjectView, TranscribeEvent, TranscribeRequest } from "./protocol";
+import type { ClipView, ModelAction, ModelsView, ProjectView, TranscribeEvent, TranscribeRequest } from "./protocol";
 import index from "./web/index.html";
+import { acquireSingleInstance } from "./win32";
 
 const PEAKS_PER_SECOND = 50;
 
@@ -91,6 +93,7 @@ async function makeMix(
 }
 
 function transcribe(req: TranscribeRequest): Response {
+  if (!isModelId(req.model)) throw new UserError("モデルを選んでください");
   const abort = new AbortController();
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -104,7 +107,7 @@ function transcribe(req: TranscribeRequest): Response {
 
         const mix = await makeMix(req, step("mix"), abort.signal);
         emit({ type: "mix", name: mix.name });
-        await ensureModel(step("model"), abort.signal);
+        await ensureModel(req.model, step("model"), abort.signal);
 
         const chunks = splitChunks(mix.pcm);
         const progress = step("recognize");
@@ -128,7 +131,7 @@ function transcribe(req: TranscribeRequest): Response {
 }
 
 async function recognizeChunk(mix: string, { start, end }: Chunk, req: TranscribeRequest) {
-  const { text, words } = await recognize({
+  const { text, words } = await recognize(req.model, req.device === "cpu" ? "cpu" : "auto", {
     wav: wavPath(mix), start, end, language: req.language, style: req.style,
   });
   const offset = start / RATE;
@@ -138,6 +141,27 @@ async function recognizeChunk(mix: string, { start, end }: Chunk, req: Transcrib
     offset,
     end / RATE,
   );
+}
+
+const modelsView = async (): Promise<ModelsView> => ({ models: await listModels(), loaded: loadedModel() });
+
+async function manageModels(req: ModelAction) {
+  if (req.action === "folder") {
+    await mkdir(MODEL_DIR, { recursive: true });
+    Bun.spawn(["explorer.exe", MODEL_DIR]);
+    return;
+  }
+  const id = "id" in req ? req.id : null;
+  if (id !== null && !isModelId(id)) throw new UserError("不明なモデルです");
+  if (req.action === "download") void download(req.id).catch(() => {});
+  else if (req.action === "cancel") await cancel(req.id);
+  else {
+    if (req.action === "unload" || loadedModel()?.model === id) {
+      if (isBusy()) throw new UserError("文字起こしが終わってからお試しください");
+      await stopEngine();
+    }
+    if (req.action === "delete") await remove(req.id);
+  }
 }
 
 function message(e: unknown): string {
@@ -167,8 +191,9 @@ const api =
 
 const param = (req: Request, name: string) => new URL(req.url).searchParams.get(name) ?? "";
 
-const serve = (port: number) =>
+const serve = (port: number, initialPath: string | null) =>
   Bun.serve({
+    development: !LIB_DIR,
     hostname: "127.0.0.1",
     port,
     idleTimeout: 0,
@@ -177,10 +202,7 @@ const serve = (port: number) =>
       "/": index,
       "/api/initial": api(async () => Response.json(initialPath ? await loadPath(initialPath) : null)),
       "/api/open": {
-        POST: api(async () => {
-          const path = await openDialog();
-          return Response.json(path ? await loadPath(path) : null);
-        }),
+        POST: api(async (req) => Response.json(await loadPath(((await req.json()) as { path: string }).path))),
       },
       "/api/upload": {
         POST: api(async (req) => Response.json(await load(await req.bytes(), param(req, "name"), null))),
@@ -202,38 +224,50 @@ const serve = (port: number) =>
         return valid ? new Response(file) : new Response("Not found", { status: 404 });
       }),
       "/api/transcribe": { POST: api(async (req) => transcribe(await req.json())) },
+      "/api/models": {
+        GET: api(async () => Response.json(await modelsView())),
+        POST: api(async (req) => {
+          await manageModels((await req.json()) as ModelAction);
+          return Response.json(await modelsView());
+        }),
+      },
       "/api/save": {
         POST: api(async (req) => {
-          const body = (await req.json()) as { project: string; name: string; srt: string };
-          const path = projects.get(body.project)?.path;
-          const name = `${body.name.replace(/[\\/:*?"<>|]/g, "_")}.srt`;
-          const target = await saveDialog(path ? dirname(path) : homedir(), name);
-          if (target) await Bun.write(target, body.srt);
-          return Response.json({ path: target });
+          const { path, srt } = (await req.json()) as { path: string; srt: string };
+          if (!path.toLowerCase().endsWith(".srt")) throw new UserError("拡張子は .srt にしてください");
+          await Bun.write(path, srt);
+          return new Response(null, { status: 204 });
         }),
       },
     },
     fetch: () => new Response("Not found", { status: 404 }),
   });
 
-const initialPath = process.argv[2] ? resolve(process.argv[2]) : null;
-
-if (!Bun.which("ffmpeg")) {
-  console.error("ffmpegが見つかりません。インストールしてPATHを通してください（例: winget install Gyan.FFmpeg）");
-  process.exit(1);
-}
-
 let server: ReturnType<typeof serve>;
-try {
-  server = serve(Number(process.env.PORT ?? 4178));
-} catch {
-  server = serve(0);
+
+/** サーバーを立てて窓を開く。PR_SCRIBE_NO_WINDOW があれば窓は開かない（動作確認用） */
+export async function start(projectPath: string | undefined) {
+  const headless = !!process.env.PR_SCRIBE_NO_WINDOW;
+  if (!headless && !acquireSingleInstance()) process.exit(0);
+  if (!Bun.which(FFMPEG)) {
+    throw new Error(`ffmpegが見つかりません: ${FFMPEG}`);
+  }
+  await prepareCache();
+
+  const initialPath = projectPath ? resolve(projectPath) : null;
+  try {
+    // 画面の設定はポートごとに保存されるので、なるべく同じ番号を使う
+    server = serve(Number(process.env.PORT ?? 4178), initialPath);
+  } catch {
+    server = serve(0, initialPath);
+  }
+  const url = `http://127.0.0.1:${server.port}/`;
+  console.log(`pr-scribe を起動しました: ${url}`);
+  process.on("SIGINT", () => process.exit(0));
+  if (headless) return;
+
+  const window = Bun.spawn(self("--window", url), { stdio: ["ignore", "inherit", "inherit"] });
+  await window.exited;
+  await stopEngine();
+  process.exit(0);
 }
-
-process.on("exit", stopWorker);
-process.on("SIGINT", () => process.exit(0));
-await cleanCache();
-
-const url = `http://127.0.0.1:${server.port}/`;
-console.log(`pr-scribe を起動しました: ${url}\n終了するにはこのウィンドウを閉じるか Ctrl+C を押してください。`);
-if (!process.env.PR_SCRIBE_NO_OPEN) Bun.spawn(["explorer.exe", url]);

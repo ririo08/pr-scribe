@@ -1,7 +1,8 @@
 import { type Cue, type CueOptions, type Token, buildCues, formatTime, toSrt } from "../cues";
 import type { ClipView, ProjectView, SequenceView, TrackView, TranscribeEvent } from "../protocol";
+import { $, el, guard, post, request, showError } from "./common";
+import { refreshModels, selectedModel } from "./models";
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const PEAKS_PER_SECOND = 50;
 
 let project: ProjectView | null = null;
@@ -18,45 +19,16 @@ let loading = new AbortController();
 
 // ---- 共通 ----
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<HTMLElementTagNameMap[K]> = {},
-  ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-
-function showError(message: string | null) {
-  $("error").hidden = !message;
-  $("error").querySelector("span")!.textContent = message;
-}
-
-async function request(url: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(url, init);
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  throw new Error(body?.error ?? `エラーが発生しました (${res.status})`);
-}
-
-const post = (url: string, body: unknown, signal?: AbortSignal) =>
-  request(url, { method: "POST", body: JSON.stringify(body), signal });
-
-async function guard(fn: () => Promise<void>) {
-  try {
-    showError(null);
-    await fn();
-  } catch (e) {
-    if ((e as Error).name !== "AbortError") showError((e as Error).message);
-  }
-}
-
 const shortTime = (s: number) => {
   const t = Math.round(s);
   const ms = `${String(Math.floor((t % 3600) / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   return t >= 3600 ? `${Math.floor(t / 3600)}:${ms}` : ms;
 };
+
+function setEdited(value: boolean) {
+  if (value !== edited) void window.native?.("unsaved", value);
+  edited = value;
+}
 
 const confirmDiscard = () => !edited || confirm("手で直した字幕が失われます。続けますか？");
 
@@ -67,12 +39,25 @@ const open = () =>
     const button = $<HTMLButtonElement>("open");
     button.disabled = true;
     try {
-      const view: ProjectView | null = await (await request("/api/open", { method: "POST" })).json();
-      if (view) showProject(view);
+      if (!window.native) return void pickFile();
+      const path = await window.native("open");
+      if (path) showProject(await (await post("/api/open", { path })).json());
     } finally {
       button.disabled = false;
     }
   });
+
+async function upload(file: File) {
+  const res = await request(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+  showProject(await res.json());
+}
+
+/** ふつうのブラウザで開いているとき用 */
+function pickFile() {
+  const input = el("input", { type: "file", accept: ".prproj" });
+  input.onchange = () => guard(() => upload(input.files![0]!));
+  input.click();
+}
 
 function showProject(view: ProjectView) {
   if (!confirmDiscard()) return;
@@ -379,9 +364,11 @@ const payload = () => ({
   clips: [...selected],
   language: $<HTMLSelectElement>("language").value,
   style: $<HTMLSelectElement>("style").value,
+  model: selectedModel(),
+  device: $<HTMLSelectElement>("device").value,
 });
 
-const PHASES = { mix: "音声をまとめています", model: "モデルをダウンロードしています（初回のみ）", recognize: "文字起こし中" };
+const PHASES = { mix: "音声をまとめています", model: "モデルをダウンロード中", recognize: "文字起こし中" };
 
 function showProgress(e: Extract<TranscribeEvent, { type: "progress" }> | null) {
   $("progress").hidden = !e;
@@ -415,6 +402,7 @@ async function run() {
   });
   running = null;
   showProgress(null);
+  void refreshModels();
   syncButtons();
 }
 
@@ -442,7 +430,7 @@ const cueOptions = (): CueOptions => ({
 function setTokens(next: Token[]) {
   tokens = next;
   cues = buildCues(tokens, cueOptions());
-  edited = false;
+  setEdited(false);
   $("count").textContent = cues.length ? `${cues.length}枚` : "";
   $("empty").textContent = cues.length || running ? "" : "文字起こしすると、ここに字幕が並びます。";
   $("cues").replaceChildren(
@@ -452,7 +440,7 @@ function setTokens(next: Token[]) {
       const input = el("input", { value: c.text, placeholder: "（空欄の字幕は出力されません）", ariaLabel: "字幕" });
       input.oninput = () => {
         c.text = input.value;
-        edited = true;
+        setEdited(true);
       };
       return el("li", {}, time, input);
     }),
@@ -465,11 +453,18 @@ const save = () =>
     const button = $<HTMLButtonElement>("save");
     button.disabled = true;
     try {
-      const { path } = await (await post("/api/save", { project: project!.id, name: sequence!.name, srt: toSrt(cues) })).json();
-      if (path) {
-        edited = false;
-        $("count").textContent = `${cues.length}枚・保存しました: ${path}`;
+      const srt = toSrt(cues);
+      if (!window.native) {
+        const url = URL.createObjectURL(new Blob([srt], { type: "application/x-subrip" }));
+        el("a", { href: url, download: `${sequence!.name}.srt` }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        return setEdited(false);
       }
+      const path = await window.native("save", project!.path, sequence!.name);
+      if (!path) return;
+      await post("/api/save", { path, srt });
+      setEdited(false);
+      $("count").textContent = `${cues.length}枚・保存しました: ${path}`;
     } finally {
       syncButtons();
     }
@@ -499,14 +494,14 @@ $("zoom").oninput = () => {
 new ResizeObserver(() => renderTimeline()).observe($("scroller"));
 
 // 設定はブラウザに覚えておく
-for (const id of ["language", "style", "maxChars", "gap", "stripPunctuation"]) {
+for (const id of ["language", "style", "device", "maxChars", "gap", "stripPunctuation"]) {
   const input = $<HTMLInputElement>(id);
   const key = `pr-scribe.${id}`;
   const saved = localStorage.getItem(key);
   if (saved !== null) input.type === "checkbox" ? (input.checked = saved === "true") : (input.value = saved);
   let previous = { value: input.value, checked: input.checked };
   input.addEventListener("change", () => {
-    const rebuilds = id !== "language" && id !== "style";
+    const rebuilds = !["language", "style", "device"].includes(id);
     if (rebuilds && tokens.length && !confirmDiscard()) return void Object.assign(input, previous);
     previous = { value: input.value, checked: input.checked };
     localStorage.setItem(key, String(input.type === "checkbox" ? input.checked : input.value));
@@ -524,11 +519,17 @@ addEventListener("drop", (e) => {
   $("drop").hidden = true;
   const file = (e as DragEvent).dataTransfer?.files[0];
   if (!file) return;
-  void guard(async () => {
-    const res = await request(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-    showProject(await res.json());
-  });
+  void guard(() => upload(file));
 });
+// アプリの窓では、ブラウザとしての操作（再読み込みや右クリックメニュー）を出さない
+if (window.native) {
+  addEventListener("contextmenu", (e) => {
+    if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+  });
+  window.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "F5" || (e.ctrlKey && ["r", "p"].includes(e.key.toLowerCase()))) e.preventDefault();
+  });
+}
 addEventListener("beforeunload", (e) => {
   if (edited) e.preventDefault();
 });

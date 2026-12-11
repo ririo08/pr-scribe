@@ -24,7 +24,8 @@ export interface CueOptions {
 }
 
 const SENTENCE_END = /[。．！？!?]$|\.\s$/;
-const OPENING = /[「『（(【［[《〈“‘]+$/;
+/** 次の単語にくっつける部分。開きかっこのほか、単語列から抜け落ちた文字（「採用」の「採」など）も含む */
+const LEADING = /[「『（(【［[《〈“‘\p{L}\p{N}ー]+$/u;
 /** 句読点がなくても文の終わりらしい所。直後が漢字・カタカナなら、別の文とみなして切れ目の候補にする */
 const PREDICATE = /(?:です|ます|でした|ました|ません|ましょう)[かねよ]?$/;
 const PREDICATE_BREAK = /(?<=(?:です|ます|でした|ました|ません|ましょう)[かねよ]?)(?=[\u30a1-\u30fa\u4e00-\u9fff])/;
@@ -48,12 +49,11 @@ export function toTokens(text: string, words: Token[], start: number, end: numbe
     if (!word) continue;
     const at = full.indexOf(word, pos);
     if (at < 0) continue;
-    let between = full.slice(pos, at);
+    const between = full.slice(pos, at);
     const last = tokens.at(-1);
     if (last) {
-      const open = between.match(OPENING)?.[0] ?? "";
-      last.text += between.slice(0, between.length - open.length);
-      prefix = open;
+      prefix = between.match(LEADING)?.[0] ?? "";
+      last.text += between.slice(0, between.length - prefix.length);
     } else {
       prefix = between;
     }

@@ -1,17 +1,15 @@
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { CACHE_DIR, FFMPEG } from "./paths";
 import type { Segment } from "./prproj";
 
 export const RATE = 16000;
-export const CACHE_DIR = join(homedir(), ".cache", "pr-scribe");
 const AUDIO_DIR = join(CACHE_DIR, "audio");
 const WAV_HEADER = 44;
 
-await mkdir(AUDIO_DIR, { recursive: true });
-
-/** 古いキャッシュを消す */
-export async function cleanCache(maxAgeDays = 3) {
+/** 作業フォルダを用意し、古いキャッシュを消す */
+export async function prepareCache(maxAgeDays = 3) {
+  await mkdir(AUDIO_DIR, { recursive: true });
   const limit = Date.now() - maxAgeDays * 86_400_000;
   for (const f of await readdir(AUDIO_DIR)) {
     const p = join(AUDIO_DIR, f);
@@ -35,7 +33,7 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function ffmpeg(args: string[]) {
-  const proc = Bun.spawn(["ffmpeg", "-v", "error", "-nostdin", "-y", ...args], {
+  const proc = Bun.spawn([FFMPEG, "-v", "error", "-nostdin", "-y", ...args], {
     stdout: "ignore",
     stderr: "pipe",
     windowsHide: true,

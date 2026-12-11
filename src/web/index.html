@@ -20,6 +20,7 @@
       <h1>Premiereのシーケンスから字幕を作る</h1>
       <p>.prproj ファイルをここにドロップするか、ファイルを選んでください。</p>
       <button id="welcome-open" class="primary">プロジェクトを開く…</button>
+      <p id="welcome-model" hidden><span></span> <button>モデルの管理…</button></p>
     </section>
 
     <div id="workspace" hidden>
@@ -56,6 +57,7 @@
             <audio id="audio" controls hidden></audio>
 
             <h2>認識</h2>
+            <div class="field">モデル <button id="models-open" title="モデルの管理">…</button></div>
             <label>言語
               <select id="language">
                 <option value="ja">日本語</option>
@@ -80,6 +82,23 @@
         </div>
       </main>
     </div>
+
+    <dialog id="models" aria-labelledby="models-title">
+      <div class="bar">
+        <h2 id="models-title">音声認識モデル</h2>
+        <button id="models-close" aria-label="閉じる">×</button>
+      </div>
+      <ul id="model-list"></ul>
+      <p class="dim">軽いモデルほどメモリを使いません。認識の精度はほとんど変わりません。</p>
+      <div class="field">処理に使う装置
+        <select id="device">
+          <option value="auto">自動（GPU優先）</option>
+          <option value="cpu">CPUのみ</option>
+        </select>
+      </div>
+      <div class="field"><span id="loaded" class="dim"></span><button id="unload">メモリから解放</button></div>
+      <div class="field"><span class="dim">5分使わないと自動で解放します</span><button id="model-folder">保存フォルダを開く</button></div>
+    </dialog>
 
     <div id="drop" hidden>ドロップして読み込む</div>
     <script type="module" src="./app.ts"></script>
