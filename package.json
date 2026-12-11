@@ -1,0 +1,19 @@
+{
+  "name": "pr-scribe",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/server.ts",
+    "test": "bun test",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "budoux": "^0.10.5",
+    "fast-xml-parser": "^5.12.1",
+    "transcribe-cpp": "^0.6.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

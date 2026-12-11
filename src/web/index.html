@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pr-scribe</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <strong>pr-scribe</strong>
+      <span id="project-name" class="dim"></span>
+      <button id="open">プロジェクトを開く…</button>
+    </header>
+
+    <div id="error" role="alert" hidden><span></span><button aria-label="閉じる">×</button></div>
+
+    <section id="welcome">
+      <h1>Premiereのシーケンスから字幕を作る</h1>
+      <p>.prproj ファイルをここにドロップするか、ファイルを選んでください。</p>
+      <button id="welcome-open" class="primary">プロジェクトを開く…</button>
+    </section>
+
+    <div id="workspace" hidden>
+      <nav aria-label="シーケンス">
+        <h2>シーケンス</h2>
+        <ul id="sequences"></ul>
+      </nav>
+
+      <main>
+        <section id="timeline" aria-label="タイムライン">
+          <div id="toolbar">
+            <span id="selection" class="dim"></span>
+            <label class="zoom">拡大 <input id="zoom" type="range" min="0" max="6" step="0.1" value="0" /></label>
+          </div>
+          <div id="scroller"><div id="rows"></div></div>
+        </section>
+
+        <div id="lower">
+          <section id="results" aria-label="字幕">
+            <div class="bar">
+              <h2>字幕 <span id="count" class="dim"></span></h2>
+              <button id="save" disabled>SRTを保存…</button>
+            </div>
+            <ol id="cues"></ol>
+            <p id="empty" class="dim"></p>
+          </section>
+
+          <section id="settings" aria-label="設定">
+            <div class="actions">
+              <button id="run" class="primary" disabled>文字起こし</button>
+              <button id="preview" disabled>試聴</button>
+            </div>
+            <div id="progress" hidden><progress></progress><span role="status"></span></div>
+            <audio id="audio" controls hidden></audio>
+
+            <h2>認識</h2>
+            <label>言語
+              <select id="language">
+                <option value="ja">日本語</option>
+                <option value="en">英語</option>
+                <option value="zh">中国語</option>
+                <option value="ko">韓国語</option>
+                <option value="auto">自動判定</option>
+              </select>
+            </label>
+            <label>書き起こし
+              <select id="style">
+                <option value="verbatim">話したとおり</option>
+                <option value="clean">「えー」などを省く</option>
+              </select>
+            </label>
+
+            <h2>字幕の区切り</h2>
+            <label>1枚の最大文字数 <input id="maxChars" type="number" min="5" max="80" value="25" /></label>
+            <label>無音で区切る（秒） <input id="gap" type="number" min="0.1" max="5" step="0.1" value="0.8" /></label>
+            <label class="check"><input id="stripPunctuation" type="checkbox" /> 句読点を消す</label>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div id="drop" hidden>ドロップして読み込む</div>
+    <script type="module" src="./app.ts"></script>
+  </body>
+</html>
